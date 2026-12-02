@@ -1,11 +1,24 @@
 const $ = (id) => document.getElementById(id);
-const EMOJI = { angry: "😠", disgust: "🤢", fear: "😨", happy: "😄", neutral: "😐", sad: "😢", surprise: "😮" };
-const BAR = {
-  angry: "bg-rose-400", disgust: "bg-lime-500", fear: "bg-violet-400", happy: "bg-amber-400",
-  neutral: "bg-slate-400", sad: "bg-sky-400", surprise: "bg-orange-400",
+const EMOJI = {
+  angry: "😠",
+  disgust: "🤢",
+  fear: "😨",
+  happy: "😄",
+  neutral: "😐",
+  sad: "😢",
+  surprise: "😮",
 };
-const TAB_ON = ["bg-white", "text-brand-700", "shadow-sm"];
-const TAB_OFF = ["text-slate-500", "hover:text-slate-700"];
+const BAR = {
+  angry: "bg-rose-400",
+  disgust: "bg-emerald-400",
+  fear: "bg-indigo-400",
+  happy: "bg-amber-400",
+  neutral: "bg-slate-400",
+  sad: "bg-sky-400",
+  surprise: "bg-orange-400",
+};
+const TAB_ON = ["bg-white", "text-primary-700", "shadow-soft"];
+const TAB_OFF = ["text-slate-500", "hover:text-slate-800"];
 const MAX_SIDE = 1024;
 let stream = null;
 let busy = false;
@@ -13,7 +26,9 @@ let busy = false;
 function setStatus(msg, isError = false) {
   const el = $("status");
   el.textContent = msg;
-  el.className = "mt-3 min-h-[1.25rem] text-sm " + (isError ? "text-rose-600" : "text-slate-500");
+  el.className =
+    "mt-3 min-h-[1.25rem] text-xs font-medium " +
+    (isError ? "text-rose-600" : "text-slate-500");
 }
 
 function showPanel(name) {
@@ -34,7 +49,9 @@ function selectTab(name) {
   if (name !== "camera") stopCamera();
   setStatus("");
 }
-document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => selectTab(t.dataset.tab)));
+document
+  .querySelectorAll(".tab")
+  .forEach((t) => t.addEventListener("click", () => selectTab(t.dataset.tab)));
 selectTab("upload");
 
 function shrink(source, width, height) {
@@ -66,8 +83,13 @@ async function analyze(blob) {
   try {
     const res = await fetch("/api/predict", { method: "POST", body: form });
     let data = {};
-    try { data = await res.json(); } catch { /* respons bukan JSON */ }
-    if (!res.ok) throw new Error(data.error || "Terjadi kesalahan di server (" + res.status + ").");
+    try {
+      data = await res.json();
+    } catch {}
+    if (!res.ok)
+      throw new Error(
+        data.error || "Terjadi kesalahan di server (" + res.status + ").",
+      );
     render(data);
   } catch (err) {
     showPanel("empty");
@@ -80,27 +102,37 @@ async function analyze(blob) {
 function render(d) {
   $("r-emoji").textContent = EMOJI[d.label] || "🙂";
   $("r-label").textContent = d.label_id;
-  $("r-conf").textContent = (d.confidence * 100).toFixed(1) + "% yakin";
+  $("r-conf").textContent =
+    "Tingkat keyakinan " + (d.confidence * 100).toFixed(1) + "%";
   $("r-warn").classList.toggle("hidden", d.face_detected);
+  $("r-warn").classList.toggle("flex", !d.face_detected);
   $("r-input").src = d.input_image;
   $("fig-explain").classList.toggle("hidden", !d.explain_image);
   if (d.explain_image) $("r-explain").src = d.explain_image;
 
   const bars = $("bars");
   bars.innerHTML = "";
-  [...d.probabilities].sort((a, b) => b.value - a.value).forEach((p, i) => {
-    const pct = (p.value * 100).toFixed(1);
-    const row = document.createElement("div");
-    row.className = "grid grid-cols-[4.5rem_1fr_3rem] items-center gap-3 text-sm";
-    row.innerHTML =
-      `<span class="${i === 0 ? "font-semibold text-slate-900" : "text-slate-500"}">${p.label_id}</span>` +
-      `<div class="h-2.5 overflow-hidden rounded-full bg-slate-100"><div class="bar-fill h-full w-0 rounded-full ${BAR[p.label] || "bg-slate-400"}"></div></div>` +
-      `<span class="text-right tabular-nums text-slate-500">${pct}%</span>`;
-    bars.appendChild(row);
-    requestAnimationFrame(() => requestAnimationFrame(() => { row.querySelector(".bar-fill").style.width = pct + "%"; }));
-  });
+  [...d.probabilities]
+    .sort((a, b) => b.value - a.value)
+    .forEach((p, i) => {
+      const pct = (p.value * 100).toFixed(1);
+      const row = document.createElement("div");
+      row.className =
+        "grid grid-cols-[5rem_1fr_3.25rem] items-center gap-3 text-sm";
+      row.innerHTML =
+        `<span class="${i === 0 ? "font-semibold text-slate-900" : "text-slate-500"}">${p.label_id}</span>` +
+        `<div class="h-2 overflow-hidden rounded-full bg-slate-100"><div class="bar-fill h-full w-0 rounded-full ${BAR[p.label] || "bg-slate-400"}"></div></div>` +
+        `<span class="text-right text-xs tabular-nums ${i === 0 ? "font-semibold text-slate-800" : "text-slate-400"}">${pct}%</span>`;
+      bars.appendChild(row);
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          row.querySelector(".bar-fill").style.width = pct + "%";
+        }),
+      );
+    });
   showPanel("result");
-  if (window.innerWidth < 1024) $("result").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (window.innerWidth < 1024)
+    $("result").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 const fileInput = $("file");
@@ -111,10 +143,16 @@ fileInput.addEventListener("change", async () => {
   if (f) analyze(await fileToBlob(f));
 });
 ["dragenter", "dragover"].forEach((e) =>
-  dropzone.addEventListener(e, (ev) => { ev.preventDefault(); dropzone.classList.add("border-brand-500", "bg-brand-50"); })
+  dropzone.addEventListener(e, (ev) => {
+    ev.preventDefault();
+    dropzone.classList.add("border-primary-400", "bg-primary-50/60");
+  }),
 );
 ["dragleave", "drop"].forEach((e) =>
-  dropzone.addEventListener(e, (ev) => { ev.preventDefault(); dropzone.classList.remove("border-brand-500", "bg-brand-50"); })
+  dropzone.addEventListener(e, (ev) => {
+    ev.preventDefault();
+    dropzone.classList.remove("border-primary-400", "bg-primary-50/60");
+  }),
 );
 dropzone.addEventListener("drop", async (ev) => {
   const f = ev.dataTransfer.files[0];
@@ -131,16 +169,24 @@ function stopCamera() {
 }
 
 $("start-cam").addEventListener("click", async () => {
-  if (stream) { stopCamera(); return; }
+  if (stream) {
+    stopCamera();
+    return;
+  }
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user" },
+    });
     $("video").srcObject = stream;
     $("capture").disabled = false;
     $("cam-off").classList.add("hidden");
     $("start-cam").textContent = "Matikan Kamera";
     setStatus("");
   } catch {
-    setStatus("Kamera tidak bisa diakses. Izinkan akses kamera dan gunakan alamat HTTPS atau localhost.", true);
+    setStatus(
+      "Kamera tidak bisa diakses. Izinkan akses kamera dan gunakan alamat HTTPS atau localhost.",
+      true,
+    );
   }
 });
 
