@@ -16,16 +16,16 @@ except ImportError:
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MODEL_PATH = os.environ.get(
-    "MODEL_PATH", os.path.join(ROOT, "model", "facenet_emosi.tflite")
+    "MODEL_PATH", os.path.join(ROOT, "model", "facenet_fer2013.tflite")
 )
 CLASSES_PATH = os.environ.get(
     "CLASSES_PATH", os.path.join(ROOT, "model", "labels.json")
 )
 PUBLIC_DIR = os.path.join(ROOT, "public")
 
-IMG = 160  # fallback; ukuran aktual diambil dari input model TFLite
+IMG = 160
 MAX_SIDE = 1024
-OCC_WINDOW = 48
+OCC_WINDOW = 60
 OCC_STEPS = 4
 DEFAULT_CLASSES = ["angry", "disgust", "fear", "happy", "neutral", "sad", "surprise"]
 LABEL_ID = {
@@ -51,25 +51,7 @@ class EmotionEngine:
         self.class_names = class_names
         self.interpreter = interpreter
         self.interpreter.allocate_tensors()
-        input_details = self.interpreter.get_input_details()[0]
-        self.input_index = input_details["index"]
-        self.input_details = input_details
-        input_shape = input_details["shape"]
-
-        # Model klasifikasi gambar umumnya memakai format NHWC: [batch, height, width, channels].
-        if len(input_shape) != 4:
-            raise ValueError(
-                f"Bentuk input model tidak didukung: {input_shape}. "
-                "Model harus memiliki format [batch, height, width, channels]."
-            )
-        self.input_height = int(input_shape[1])
-        self.input_width = int(input_shape[2])
-        self.input_channels = int(input_shape[3])
-        if self.input_channels not in (1, 3):
-            raise ValueError(
-                f"Jumlah channel input model tidak didukung: {self.input_channels}"
-            )
-
+        self.input_index = self.interpreter.get_input_details()[0]["index"]
         self.output_index = self.interpreter.get_output_details()[0]["index"]
         cascade = cv2.CascadeClassifier(
             cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
@@ -83,42 +65,11 @@ class EmotionEngine:
         return cls(Interpreter(model_path=model_path, num_threads=2), class_names)
 
     def run(self, batch):
-        # Sesuaikan ukuran batch dengan dimensi yang diminta model.
-        batch = np.asarray(batch)
-        expected = (
-            1,
-            self.input_height,
-            self.input_width,
-            self.input_channels,
-        )
-        if batch.shape != expected:
-            raise ValueError(
-                f"Ukuran input prediksi {batch.shape} tidak sesuai "
-                f"dengan ukuran model {expected}."
-            )
-
-        # Ikuti tipe data input model (float32 atau integer terkuantisasi).
-        input_dtype = self.input_details["dtype"]
-        if np.issubdtype(input_dtype, np.integer):
-            scale, zero_point = self.input_details.get("quantization", (0.0, 0))
-            if scale and scale > 0:
-                batch = np.round(batch / scale + zero_point)
-            limits = np.iinfo(input_dtype)
-            batch = np.clip(batch, limits.min, limits.max).astype(input_dtype)
-        else:
-            batch = batch.astype(input_dtype)
-
-        self.interpreter.set_tensor(self.input_index, batch)
+        x = batch.astype(np.float32) / 127.5 - 1.0
+        x = np.ascontiguousarray(x.transpose(0, 3, 1, 2))
+        self.interpreter.set_tensor(self.input_index, x)
         self.interpreter.invoke()
-        output = self.interpreter.get_tensor(self.output_index)[0]
-
-        # Dequantisasi output jika model menghasilkan integer terkuantisasi.
-        output_details = self.interpreter.get_output_details()[0]
-        if np.issubdtype(output_details["dtype"], np.integer):
-            scale, zero_point = output_details.get("quantization", (0.0, 0))
-            if scale and scale > 0:
-                output = (output.astype(np.float32) - zero_point) * scale
-        return output.astype(np.float32)
+        return self.interpreter.get_tensor(self.output_index)[0]
 
     def detect_face(self, bgr):
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
@@ -135,19 +86,9 @@ class EmotionEngine:
     def prepare(self, bgr):
         crop, box = self.detect_face(bgr)
         face48 = cv2.resize(crop, (48, 48), interpolation=cv2.INTER_AREA)
-        face_resized = cv2.resize(
-            face48,
-            (self.input_width, self.input_height),
-            interpolation=cv2.INTER_LINEAR,
-        )
-
-        if self.input_channels == 1:
-            image = face_resized[..., np.newaxis]
-        else:
-            image = np.repeat(face_resized[..., np.newaxis], 3, axis=-1)
-
-        # Model FER umumnya menerima piksel pada rentang 0-255.
-        return image.astype(np.float32), box
+        face_in = cv2.resize(face48, (IMG, IMG), interpolation=cv2.INTER_LINEAR)
+        rgb = np.stack([face_in] * 3, axis=-1).astype(np.float32)
+        return rgb, box
 
     def predict_probs(self, face):
         p = self.run(face[None, ...])
@@ -155,23 +96,19 @@ class EmotionEngine:
         return (p + p_flip) / 2
 
     def occlusion_map(self, face, class_idx, base_prob):
-        height, width = face.shape[:2]
-        window_h = min(OCC_WINDOW, height)
-        window_w = min(OCC_WINDOW, width)
-        y_edges = np.linspace(0, height - window_h, OCC_STEPS).astype(int)
-        x_edges = np.linspace(0, width - window_w, OCC_STEPS).astype(int)
+        edges = np.linspace(0, IMG - OCC_WINDOW, OCC_STEPS).astype(int)
         fill = float(face.mean())
-        heat = np.zeros((height, width), np.float32)
-        count = np.zeros((height, width), np.float32)
-        for y in y_edges:
-            for x in x_edges:
+        heat = np.zeros((IMG, IMG), np.float32)
+        count = np.zeros((IMG, IMG), np.float32)
+        for y in edges:
+            for x in edges:
                 masked = face.copy()
-                masked[y : y + window_h, x : x + window_w, :] = fill
+                masked[y : y + OCC_WINDOW, x : x + OCC_WINDOW, :] = fill
                 drop = max(
                     0.0, base_prob - float(self.run(masked[None, ...])[class_idx])
                 )
-                heat[y : y + window_h, x : x + window_w] += drop
-                count[y : y + window_h, x : x + window_w] += 1
+                heat[y : y + OCC_WINDOW, x : x + OCC_WINDOW] += drop
+                count[y : y + OCC_WINDOW, x : x + OCC_WINDOW] += 1
         heat = heat / np.maximum(count, 1)
         heat = cv2.GaussianBlur(heat, (0, 0), 6)
         return heat / (heat.max() + 1e-8)
