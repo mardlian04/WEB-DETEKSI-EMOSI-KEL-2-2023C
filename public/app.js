@@ -22,6 +22,7 @@ const TAB_OFF = ["text-slate-500", "hover:text-slate-800"];
 const MAX_SIDE = 1024;
 let stream = null;
 let busy = false;
+let facingMode = "user";
 
 function setStatus(msg, isError = false) {
   const el = $("status");
@@ -44,15 +45,16 @@ function selectTab(name) {
     t.classList.remove(...TAB_ON, ...TAB_OFF);
     t.classList.add(...(on ? TAB_ON : TAB_OFF));
   });
-  $("pane-upload").classList.toggle("hidden", name !== "upload");
   $("pane-camera").classList.toggle("hidden", name !== "camera");
+  $("pane-upload").classList.toggle("hidden", name !== "upload");
   if (name !== "camera") stopCamera();
   setStatus("");
 }
 document
   .querySelectorAll(".tab")
   .forEach((t) => t.addEventListener("click", () => selectTab(t.dataset.tab)));
-selectTab("upload");
+
+selectTab("camera");
 
 function shrink(source, width, height) {
   const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
@@ -164,30 +166,57 @@ function stopCamera() {
   stream = null;
   $("video").srcObject = null;
   $("capture").disabled = true;
+  $("switch-cam").disabled = true;
   $("cam-off").classList.remove("hidden");
   $("start-cam").textContent = "Nyalakan Kamera";
 }
 
-$("start-cam").addEventListener("click", async () => {
+async function startCamera() {
   if (stream) {
-    stopCamera();
-    return;
+    stream.getTracks().forEach((t) => t.stop());
+    stream = null;
   }
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "user" },
+      video: { facingMode: { ideal: facingMode } },
+      audio: false,
     });
-    $("video").srcObject = stream;
+    const video = $("video");
+    video.srcObject = stream;
+    video.classList.toggle("mirror", facingMode === "user");
+    $("cam-mode-label").textContent =
+      facingMode === "user" ? "Kamera Depan" : "Kamera Belakang";
+
     $("capture").disabled = false;
+    $("switch-cam").disabled = false;
     $("cam-off").classList.add("hidden");
     $("start-cam").textContent = "Matikan Kamera";
     setStatus("");
   } catch {
+    if (facingMode === "environment") {
+      facingMode = "user";
+      setStatus("Kamera belakang tidak tersedia pada perangkat ini.", true);
+      return startCamera();
+    }
     setStatus(
       "Kamera tidak bisa diakses. Izinkan akses kamera dan gunakan alamat HTTPS atau localhost.",
       true,
     );
   }
+}
+
+$("start-cam").addEventListener("click", () => {
+  if (stream) {
+    stopCamera();
+  } else {
+    startCamera();
+  }
+});
+
+$("switch-cam").addEventListener("click", () => {
+  if (!stream) return;
+  facingMode = facingMode === "user" ? "environment" : "user";
+  startCamera();
 });
 
 $("capture").addEventListener("click", async () => {
